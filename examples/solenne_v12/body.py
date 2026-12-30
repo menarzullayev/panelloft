@@ -91,8 +91,7 @@ def front_corner(f: Form) -> Solid:
 
 
 def bumper(f: Form) -> Solid:
-    w = 794 * f.shape.width
-    x, v = grid(np.linspace(-w, w, 81), np.linspace(0, 1, 39))
+    x, v = grid(np.linspace(-794, 794, 81), np.linspace(0, 1, 39))
     p = f.face(x, lerp(f.lip(x) - 1, 152, v))
     side = polygon([[395, 352], [745, 372], [728, 205], [330, 205]], 20)
     middle = polygon([[-250, 262], [250, 262], [282, 200], [-282, 200]], 16)

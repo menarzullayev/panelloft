@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from solenne_v12.car import build
-from solenne_v12.form import Form, Shape
+from solenne_v12.form import Form
 
 
 @pytest.fixture(scope="module")
@@ -63,12 +63,8 @@ def test_glb_is_well_formed(car, tmp_path):
     assert len(doc["meshes"]) == len(car.parts)
     names = {n["name"] for n in doc["nodes"]}
     assert {"door_left", "door_right", "wing", "wheel_front_left"} <= names
-
-
-def test_shape_dials_change_the_body():
-    a, b = Form(), Form(Shape(width=1.05, roof=1.1))
-    assert b.lower(0, 3)[0] == pytest.approx(1.05 * a.lower(0, 3)[0])
-    assert b.canopy(100, 1)[2] > a.canopy(100, 1)[2] + 20
+    hood = next(n for n in doc["nodes"] if n["name"] == "hood")
+    assert hood["extras"] == {"system": "body"}
 
 
 def test_surfaces_meet_where_they_share_a_line():

@@ -1,4 +1,8 @@
+from pathlib import Path
+
 from panelloft import Material
+
+FONT = Path(__file__).parent / "fonts" / "michroma.ttf"
 
 PAINT = Material("paint", "#7d0a14", metallic=0.35, roughness=0.32, coat=1)
 CARBON = Material("carbon", "#17181b", roughness=0.36, coat=1)

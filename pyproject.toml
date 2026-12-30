@@ -4,14 +4,26 @@ build-backend = "hatchling.build"
 
 [project]
 name = "panelloft"
-version = "0.1.0"
+version = "0.2.0"
 description = "Smooth body panels and full 3D assemblies from plain Python"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
 keywords = ["cad", "geometry", "loft", "mesh", "gltf", "procedural"]
-dependencies = ["numpy>=1.26", "scipy>=1.12", "manifold3d>=3.0"]
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.12",
+    "manifold3d>=3.0",
+    "fonttools>=4.39",
+]
+
+[project.optional-dependencies]
+cad = ["build123d>=0.15; python_version >= '3.12'"]
+
+[project.urls]
+Homepage = "https://menarzullayev.github.io/panelloft/"
+Source = "https://github.com/menarzullayev/panelloft"
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]

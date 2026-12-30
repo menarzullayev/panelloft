@@ -1,8 +1,12 @@
 """2D outlines, built on manifold3d's CrossSection. They combine with +, - and ^ (overlap)."""
 
 from collections.abc import Sequence
+from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
+from fontTools.pens.recordingPen import DecomposingRecordingPen
+from fontTools.ttLib import TTFont
 from manifold3d import CrossSection, JoinType
 from numpy.typing import ArrayLike
 
@@ -66,3 +70,41 @@ def honeycomb(
             if abs(x) <= (w - cell) / 2:
                 holes.append(hexagon + [x + center[0], i * step * 0.75**0.5 + center[1]])
     return CrossSection(holes)
+
+
+@lru_cache
+def _font(path: Path) -> TTFont:
+    return TTFont(path)
+
+
+def text(
+    words: str, height: float, font: str | Path, at: Sequence[float] = (0, 0), gap: float = 0
+) -> CrossSection:
+    """Lettering from a TrueType font, centred on `at`, with capitals `height` tall.
+
+    gap adds space between letters, as a share of the height.
+    """
+    f = _font(Path(font))
+    glyphs, names = f.getGlyphSet(), f.getBestCmap()
+    k = height / f["OS/2"].sCapHeight
+    x, outlines = 0.0, []
+    for i, ch in enumerate(words):
+        glyph = glyphs[names[ord(ch)]]
+        pen = DecomposingRecordingPen(glyphs)
+        glyph.draw(pen)
+        for step, a in pen.value:
+            if step == "moveTo":
+                line = [np.array(a[0], float)]
+            elif step == "lineTo":
+                line.append(np.array(a[0], float))
+            elif step == "qCurveTo":
+                q = [np.array(c, float) for c in a]
+                for n, c in enumerate(q[:-1]):
+                    end = q[-1] if n == len(q) - 2 else (c + q[n + 1]) / 2
+                    start = line[-1]
+                    for u in np.linspace(0, 1, 7)[1:]:
+                        line.append((1 - u) ** 2 * start + 2 * u * (1 - u) * c + u**2 * end)
+            elif step == "closePath":
+                outlines.append(np.array(line)[::-1] * k + [x, 0])
+        x += glyph.width * k + (gap * height if i < len(words) - 1 else 0)
+    return CrossSection(outlines).translate((at[0] - x / 2, at[1] - height / 2))

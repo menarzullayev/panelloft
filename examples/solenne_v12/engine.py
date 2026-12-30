@@ -14,6 +14,7 @@ from panelloft import (
     rect,
     revolve,
     sheet,
+    text,
     tube,
     xy,
     xz,
@@ -72,7 +73,10 @@ def cam_covers() -> Solid:
     bolts = [
         on_banks(circle(13, (-300 + 100 * i, y), 6), 48, 320) for i in range(7) for y in (-72, 72)
     ]
-    return Solid.union(a + bolts)
+    # Read from the side of the car, so the left bank is turned around.
+    word = text("SOLENNE V12", 24, m.FONT, (0, -28), 0.12)
+    names = [extrude(word.rotate(turn), 47, bank(k), 320) for k, turn in ((1, 0), (-1, 180))]
+    return Solid.union(a + bolts + names)
 
 
 def plenum() -> Solid:

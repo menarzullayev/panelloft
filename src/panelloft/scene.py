@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import json
 import struct
-from dataclasses import dataclass, field
+import zipfile
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import escape
 
 import numpy as np
 from scipy.sparse import coo_matrix
@@ -66,11 +69,17 @@ class Joint:
 
 @dataclass
 class Scene:
-    """Named parts, some of them grouped under a joint."""
+    """Named parts, some of them grouped under a joint.
+
+    notes   extra facts about parts, written into the file for viewers to use
+    anchors parts that keep their shape when the scene is bent: each follows its anchor point
+    """
 
     name: str
     joints: dict[str, Joint] = field(default_factory=dict)
     parts: dict[str, tuple[Solid, Material, str | None]] = field(default_factory=dict)
+    notes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    anchors: dict[str, tuple[float, float, float]] = field(default_factory=dict)
 
     def add(self, name: str, solid: Solid, material: Material, group: str | None = None) -> None:
         if name in self.parts:
@@ -87,6 +96,29 @@ class Scene:
         """Add a part as drawn (left) and its mirror image (right)."""
         for side, s in (("left", solid), ("right", solid.mirrored())):
             self.add(f"{name}_{side}", s, material, f"{group}_{side}" if group else None)
+
+    def warped(self, f: Callable[[Array], Array]) -> Scene:
+        """Bend the whole scene. `f` maps an (n, 3) array of points to their new places."""
+
+        def follow(point: Any) -> Array:
+            a = np.array([point], float)
+            return np.asarray(f(a) - a)[0]
+
+        joints = {}
+        for name, j in self.joints.items():
+            x, y, z = np.add(j.frame.origin, follow(j.frame.origin))
+            joints[name] = replace(j, frame=replace(j.frame, origin=(x, y, z)))
+        out = Scene(self.name, joints, notes=self.notes)
+        for name, (solid, material, group) in self.parts.items():
+            if name in self.anchors:
+                at = self.anchors[name]
+                solid = solid.moved(*follow(at))
+                x, y, z = np.add(at, follow(at))
+                out.anchors[name] = (x, y, z)
+            else:
+                solid = solid.warped(f)
+            out.add(name, solid, material, group)
+        return out
 
     @property
     def triangles(self) -> int:
@@ -165,7 +197,11 @@ class Scene:
                 }
             )
             nodes[home[group] if group else 0]["children"].append(len(nodes))
-            nodes.append({"name": name, "mesh": len(meshes) - 1})
+            node = {"name": name, "mesh": len(meshes) - 1}
+            extras = dict(self.notes.get(name, {}))
+            if name in self.anchors:
+                extras["anchor"] = [round(float(v), 3) for v in self.anchors[name]]
+            nodes.append({**node, "extras": extras} if extras else node)
 
         while len(blob) % 4:
             blob.append(0)
@@ -190,6 +226,80 @@ class Scene:
             f.write(struct.pack("<I4s", len(text), b"JSON") + text)
             f.write(struct.pack("<I4s", len(blob), b"BIN\0") + blob)
         return path
+
+    def _pick(self, names: Iterable[str] | None) -> dict[str, tuple[Solid, Material, str | None]]:
+        return self.parts if names is None else {n: self.parts[n] for n in names}
+
+    def write_stl(
+        self, path: str | Path, scale: float = 1, names: Iterable[str] | None = None
+    ) -> Path:
+        """Write the parts as one binary STL file in millimetres."""
+        tri = []
+        for solid, _, _ in self._pick(names).values():
+            points, faces = solid.mesh()
+            tri.append(points[faces] * scale)
+        p = np.concatenate(tri)
+        n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+        a = np.zeros(len(p), np.dtype([("v", "<f4", (4, 3)), ("extra", "<u2")]))
+        a["v"][:, 0], a["v"][:, 1:] = n, p
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"panelloft".ljust(80) + struct.pack("<I", len(a)) + a.tobytes())
+        return path
+
+    def write_3mf(
+        self, path: str | Path, scale: float = 1, names: Iterable[str] | None = None
+    ) -> Path:
+        """Write the parts as a 3MF file for a slicer: separate, named and colored objects."""
+        parts = self._pick(names)
+        materials = list(dict.fromkeys(m for _, m, _ in parts.values()))
+        base = "".join(
+            f'<base name="{escape(m.name)}" displaycolor="{m.color.upper()}FF"/>' for m in materials
+        )
+        out = [
+            '<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" '
+            'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+            f'<metadata name="Title">{escape(self.name)}</metadata>'
+            f'<resources><basematerials id="1">{base}</basematerials>'
+        ]
+        items = []
+        for i, (name, (solid, material, _)) in enumerate(parts.items(), 2):
+            points, faces = solid.mesh()
+            v = "".join(
+                f'<vertex x="{x:.4f}" y="{y:.4f}" z="{z:.4f}"/>' for x, y, z in points * scale
+            )
+            t = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in faces)
+            out.append(
+                f'<object id="{i}" type="model" name="{escape(name)}" pid="1" '
+                f'pindex="{materials.index(material)}"><mesh><vertices>{v}</vertices>'
+                f"<triangles>{t}</triangles></mesh></object>"
+            )
+            items.append(f'<item objectid="{i}"/>')
+        out.append(f"</resources><build>{''.join(items)}</build></model>")
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("[Content_Types].xml", CONTENT_TYPES)
+            z.writestr("_rels/.rels", RELATIONS)
+            z.writestr("3D/3dmodel.model", "".join(out))
+        return path
+
+
+CONTENT_TYPES = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+    '<Default Extension="rels" '
+    'ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    '<Default Extension="model" '
+    'ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'
+)
+RELATIONS = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    '<Relationship Id="r1" Target="/3D/3dmodel.model" '
+    'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'
+)
 
 
 def shade(points: Array, faces: Index, crease: float) -> tuple[Array, Array, Index]:

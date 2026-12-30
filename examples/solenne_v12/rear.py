@@ -17,6 +17,7 @@ from panelloft import (
     rect,
     revolve,
     slab,
+    text,
     xy,
     xz,
     yz,
@@ -151,7 +152,11 @@ def add(s: Scene, f: Form) -> None:
     s.add("tail_line", Solid.from_grids(slab(line, line - [0, 22, 0])), m.RED_LIGHT)
     s.add("rear_bumper", bumper(f), m.PAINT)
     s.add("plate_tray", extrude(rect(570, 142, (0, 481)), 4, xz(2338)), m.CARBON)
-    s.add("plate", extrude(rect(520, 110, (0, 481), 8), -6, xz(2341)), m.MACHINED)
+    plate = extrude(rect(520, 110, (0, 481), 8), -6, xz(2341))
+    back = Frame((0, 2347, 481), BACK, (-1, 0, 0))
+    word = text("SOLENNE 12", 36, m.FONT, gap=0.04)
+    s.add("plate", plate - extrude(word, -2, back), m.MACHINED)
+    s.add("plate_letters", extrude(word, -2, back, -0.4), m.PLASTIC)
     s.add("diffuser", diffuser(), m.CARBON)
     y, w = grid(np.linspace(1790, 2318, 30), np.linspace(0, 1, 6))
     inner = np.stack([0 * y + 780, y - 10, floor_height(y)], -1)

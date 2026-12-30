@@ -1,0 +1,33 @@
+name: Release
+# A tag such as v0.2.0 builds every download the demo page links to.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  files:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+      - run: uv sync --extra cad
+      - name: Build the car
+        working-directory: examples
+        run: |
+          car="uv run python -m solenne_v12"
+          $car ../out/solenne_v12.glb ../out/solenne_v12.3mf ../out/solenne_v12.stl ../out/solenne_v12.step
+          $car --kit --scale 0.0416667 ../out/solenne_v12_kit.3mf ../out/solenne_v12_kit.stl
+      - run: uv build
+      - name: Pack the large files
+        working-directory: out
+        run: |
+          for f in solenne_v12.stl solenne_v12.step; do zip -9 -m "$f.zip" "$f"; done
+          ls -la
+      - run: gh release create "$GITHUB_REF_NAME" out/* dist/* --title "$GITHUB_REF_NAME" --notes-file docs/release.md
+        env:
+          GH_TOKEN: ${{ github.token }}

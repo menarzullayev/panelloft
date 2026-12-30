@@ -10,16 +10,20 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python: ["3.11", "3.13"]
+        include:
+          - python: "3.11"
+          - python: "3.13" # build123d needs 3.12 or newer
+            extra: --extra cad
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: ${{ matrix.python }}
-      - run: uv sync
-      - run: uv run ruff check .
-      - run: uv run mypy
-      - run: uv run pytest
+      - run: uv sync ${{ matrix.extra }}
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ruff format --check .
+      - run: uv run --no-sync mypy
+      - run: uv run --no-sync pytest
 
   web:
     runs-on: ubuntu-latest
@@ -31,6 +35,8 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+        working-directory: web
+      - run: npm test
         working-directory: web
       - run: npm run build
         working-directory: web

@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from manifold3d import CrossSection, Manifold, ManifoldError, Mesh64, OpType, triangulate
 from numpy.typing import ArrayLike, NDArray
 from scipy.interpolate import CubicSpline
+from scipy.spatial.transform import Rotation
 
 from .curves import Array
 
 Index = NDArray[np.int64]
+Made = tuple[Any, ...]
 
 
 @dataclass(frozen=True)
@@ -87,13 +90,18 @@ def _orient(groups: list[Index]) -> Index:
 
 
 class Solid:
-    """A closed 3D shape in millimetres. Combine with +, - and &."""
+    """A closed 3D shape in millimetres. Combine with +, - and &.
 
-    def __init__(self, body: Manifold):
+    `made` remembers how the shape was built, so that `panelloft.cad` can repeat the same
+    steps with exact surfaces.
+    """
+
+    def __init__(self, body: Manifold, made: Made = ("mesh",)):
         self.body = body
+        self.made = made
 
     @classmethod
-    def from_mesh(cls, points: Array, faces: Index) -> Solid:
+    def from_mesh(cls, points: Array, faces: Index, made: Made = ("mesh",)) -> Solid:
         p = points[faces]
         if np.einsum("ij,ij->i", p[:, 0], np.cross(p[:, 1], p[:, 2])).sum() < 0:
             faces = faces[:, ::-1]
@@ -102,7 +110,7 @@ class Solid:
             body.num_tri()
         except ManifoldError as e:
             raise ValueError(f"the mesh is not a closed solid: {e}") from e
-        return cls(body)
+        return cls(body, made)
 
     @classmethod
     def from_grids(cls, grids: Sequence[Array], tol: float = 1e-3) -> Solid:
@@ -114,33 +122,47 @@ class Solid:
             start += g.shape[0] * g.shape[1]
             keep = (f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])
             groups.append(f[keep])
-        return cls.from_mesh(points, _orient(groups))
+        return cls.from_mesh(points, _orient(groups), ("grids", list(grids)))
 
     def __add__(self, other: Solid) -> Solid:
-        return Solid(self.body + other.body)
+        return Solid(self.body + other.body, ("add", self, other))
 
     def __sub__(self, other: Solid) -> Solid:
-        return Solid(self.body - other.body)
+        return Solid(self.body - other.body, ("cut", self, other))
 
     def __and__(self, other: Solid) -> Solid:
-        return Solid(self.body ^ other.body)
+        return Solid(self.body ^ other.body, ("common", self, other))
 
     @staticmethod
     def union(parts: Iterable[Solid]) -> Solid:
-        return Solid(Manifold.batch_boolean([s.body for s in parts], OpType.Add))
+        parts = list(parts)
+        body = Manifold.batch_boolean([s.body for s in parts], OpType.Add)
+        return Solid(body, ("add", *parts))
+
+    def transformed(self, matrix: ArrayLike) -> Solid:
+        """Apply a 3 by 4 matrix: rotation or mirror in the first columns, then the shift."""
+        m = np.asarray(matrix, float)
+        return Solid(self.body.transform(m), ("place", self, m))
 
     def moved(self, x: float = 0, y: float = 0, z: float = 0) -> Solid:
-        return Solid(self.body.translate((x, y, z)))
+        return self.transformed(np.column_stack([np.eye(3), (x, y, z)]))
 
     def turned(self, x: float = 0, y: float = 0, z: float = 0) -> Solid:
         """Rotate by degrees about the x, then y, then z axis."""
-        return Solid(self.body.rotate((x, y, z)))
+        turn = Rotation.from_euler("xyz", (x, y, z), degrees=True).as_matrix()
+        return self.transformed(np.column_stack([turn, np.zeros(3)]))
 
     def placed(self, frame: Frame) -> Solid:
-        return Solid(self.body.transform(frame.matrix))
+        return self.transformed(frame.matrix)
 
     def mirrored(self, axis: str = "x") -> Solid:
-        return Solid(self.body.mirror({"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}[axis]))
+        flip = np.where(np.arange(3) == "xyz".index(axis), -1.0, 1.0)
+        return self.transformed(np.column_stack([np.diag(flip), np.zeros(3)]))
+
+    def warped(self, f: Callable[[Array], Array]) -> Solid:
+        """Bend the shape: `f` maps an (n, 3) array of points to their new places."""
+        body = self.body.warp_batch(lambda p: f(np.asarray(p, float)))
+        return Solid(body, ("warp", self, f))
 
     def both_sides(self) -> Solid:
         """This shape and its mirror image across x = 0."""
@@ -178,17 +200,20 @@ def extrude(
     """Pull a sketch along its frame's z, from `start`. A negative height goes the other way."""
     lo = min(start, start + height)
     body = Manifold.extrude(sketch, abs(height), scale_top=(taper, taper)).translate((0, 0, lo))
-    return Solid(body.transform((frame or Frame()).matrix))
+    m = (frame or Frame()).matrix
+    made = ("extrude", sketch.to_polygons(), lo, abs(height), taper, m)
+    return Solid(body.transform(m), made)
 
 
 def revolve(sketch: CrossSection, angle: float = 360, segments: int = 96) -> Solid:
     """Spin a (radius, height) sketch about the z axis."""
-    return Solid(Manifold.revolve(sketch, segments, angle))
+    made = ("revolve", sketch.to_polygons(), angle)
+    return Solid(Manifold.revolve(sketch, segments, angle), made)
 
 
 def box(lo: Sequence[float], hi: Sequence[float]) -> Solid:
     size = tuple(np.subtract(hi, lo))
-    return Solid(Manifold.cube(size).translate(tuple(lo)))
+    return Solid(Manifold.cube(size).translate(tuple(lo)), ("box", tuple(lo), tuple(hi)))
 
 
 def loft(sections: ArrayLike) -> Solid:
@@ -217,7 +242,7 @@ def loft(sections: ArrayLike) -> Solid:
     keep = (
         (faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 2] != faces[:, 0])
     )
-    return Solid.from_mesh(points, faces[keep])
+    return Solid.from_mesh(points, faces[keep], ("loft", a))
 
 
 def tube(
@@ -247,7 +272,8 @@ def tube(
         rings.append(p[i] + d / 2 * (np.outer(np.cos(ang), u) + np.outer(np.sin(ang), w)))
     if closed:  # two halves, so that each is an ordinary capped tube
         m = len(rings) // 2
-        return loft(rings[: m + 1]) + loft([*rings[m:-1], rings[0]])
+        halves = loft(rings[: m + 1]) + loft([*rings[m:-1], rings[0]])
+        return Solid(halves.body, ("hoop", np.array([*rings[:-1], rings[0]])))
     return loft(rings)
 
 

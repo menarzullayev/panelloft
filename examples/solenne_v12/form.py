@@ -3,8 +3,6 @@
 Axes: x to the car's left, y to the rear, z up, all in millimetres. The ground is z = 0.
 """
 
-from dataclasses import dataclass
-
 import numpy as np
 
 from panelloft import lerp, spline3, table
@@ -31,26 +29,10 @@ FRONT_AXLE = (-1400.0, 343.0)
 REAR_AXLE = (1360.0, 370.0)
 
 
-@dataclass(frozen=True)
-class Shape:
-    """Dials for the whole body. The defaults are the car as designed."""
-
-    width: float = 1.0
-    roof: float = 1.0
-    shoulder: float = 0.0
-
-
 class Form:
-    def __init__(self, shape: Shape | None = None):
-        self.shape = s = shape or Shape()
-        a = {k: np.array(v, float) for k, v in SECTIONS.items()}
-        for k in a:
-            if k[0] == "x":
-                a[k] *= s.width
-        a["z2"] += s.shoulder
-        self.at = {k: table(STATIONS, v) for k, v in a.items()}
-        height = np.array([0, 96, 172, 262, 274, 270, 252, 190, 112, 40, 0]) * s.roof
-        self.height = table(CABIN, height)
+    def __init__(self):
+        self.at = {k: table(STATIONS, v) for k, v in SECTIONS.items()}
+        self.height = table(CABIN, [0, 96, 172, 262, 274, 270, 252, 190, 112, 40, 0])
         self.wrap = table(CABIN, [350, 330, 290, 170, 90, 45, 0, 0, 0, 0, 0], monotone=True)
         self.rail = table(
             CABIN, [0.84, 0.83, 0.81, 0.79, 0.78, 0.77, 0.74, 0.68, 0.62, 0.58, 0.56], monotone=True
@@ -122,7 +104,7 @@ class Form:
 
     def lip(self, x):
         """Height of the underside of the leading edge."""
-        t = np.interp(abs(x), np.array([0, 330, 640, 800]) * self.shape.width, [0, 1, 2, 3])
+        t = np.interp(abs(x), [0, 330, 640, 800], [0, 1, 2, 3])
         return self.lower(-2370, t)[..., 2] - 7
 
     def tail(self, x, step=0.0):

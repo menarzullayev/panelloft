@@ -19,6 +19,7 @@ from panelloft import (
     rect,
     revolve,
     ring,
+    text,
     tube,
     xy,
     yz,
@@ -120,7 +121,7 @@ def brake_disc(rim) -> Solid:
     return Solid.union([extrude(face, -11, xy(-116)), extrude(face, -11, xy(-139)), vanes, hat])
 
 
-def caliper(rim, sweep) -> Solid:
+def caliper(rim, sweep) -> tuple[Solid, Solid]:
     """Six-piston body around the disc's edge, centred on the x axis."""
     r = rim / 2 - 52
     cut = polygon(
@@ -144,7 +145,10 @@ def caliper(rim, sweep) -> Solid:
         at = np.radians(a * sweep)
         c = ((r - 34) * np.cos(at), (r - 34) * np.sin(at))
         pistons.append(extrude(circle(38, c, 32), 9, xy(-91)))
-    return body + Solid.union(pistons)
+    # The name runs around the caliper's outer face.
+    word = text("SOLENNE", 10.5, m.FONT, gap=0.2).rotate(-90)
+    name = extrude(word, 5, Frame((r - 4, 0, -86), (0, 0, 1), (1, 0, 0)))
+    return body + Solid.union(pistons), name
 
 
 def nut() -> Solid:
@@ -198,12 +202,12 @@ def add(s: Scene) -> None:
             ("brake_disc", brake_disc(d["rim"]), m.CERAMIC),
         ]
         # Calipers sit behind the front axle and ahead of the rear one.
-        grip = caliper(d["rim"], 68 if name == "front" else 54).turned(
-            z=0 if name == "front" else 180
-        )
+        turn = 0 if name == "front" else 180
+        grip = [q.turned(z=turn) for q in caliper(d["rim"], 68 if name == "front" else 54)]
         for side, sign in (("left", 1), ("right", -1)):
             seat = hub(d["axle"], sign * d["x"])
             for part, solid, material in shapes:
                 s.add(f"{part}_{name}_{side}", solid.placed(seat), material, f"wheel_{name}_{side}")
-            s.add(f"caliper_{name}_{side}", grip.placed(seat), m.GOLD)
+            s.add(f"caliper_{name}_{side}", grip[0].placed(seat), m.GOLD)
+            s.add(f"caliper_name_{name}_{side}", grip[1].placed(seat), m.PLASTIC)
         suspension(s, name, d["axle"], d["x"], d["arm"])

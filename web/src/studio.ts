@@ -92,21 +92,3 @@ export function weave(): THREE.Texture {
   t.anisotropy = 8;
   return t;
 }
-
-export function projectUv(o: THREE.Mesh, size: number): void {
-  const p = o.geometry.getAttribute("position");
-  const n = o.geometry.getAttribute("normal");
-  const uv = new Float32Array(p.count * 2);
-  const v = new THREE.Vector3();
-  const w = new THREE.Vector3();
-  const turn = new THREE.Matrix3().getNormalMatrix(o.matrixWorld);
-  for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld);
-    w.fromBufferAttribute(n, i).applyMatrix3(turn);
-    const [x, y, z] = [Math.abs(w.x), Math.abs(w.y), Math.abs(w.z)];
-    const [a, b] = y >= x && y >= z ? [v.x, v.z] : x >= z ? [v.z, v.y] : [v.x, v.y];
-    uv[2 * i] = a / size;
-    uv[2 * i + 1] = b / size;
-  }
-  o.geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
-}
