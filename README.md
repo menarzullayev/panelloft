@@ -4,6 +4,8 @@
 
 Smooth body panels and full 3D assemblies from plain Python.
 
+**[Live demo](https://menarzullayev.github.io/panelloft/)**
+
 ![Solenne V12, front view](docs/images/front.jpg)
 
 The car above is **Solenne V12**, an original design. Its 179 parts come from about 1,600 lines of

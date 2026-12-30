@@ -4,6 +4,8 @@
 
 Oddiy Python kodi bilan silliq kuzov panellari va to‘liq 3D yig‘malar yasash.
 
+**[Jonli demo](https://menarzullayev.github.io/panelloft/)**
+
 ![Solenne V12, old ko‘rinishi](docs/images/front.jpg)
 
 Rasmdagi mashina **Solenne V12**, original dizayn. Uning 179 ta detali
