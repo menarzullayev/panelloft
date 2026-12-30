@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "model": "cd ../examples && uv run python -m solenne_v12 ../web/model.glb && cd ../web && gltf-transform optimize model.glb public/solenne_v12.glb --compress meshopt --simplify false --join false --flatten false --instance false --palette false",
+    "model": "node -e \"require('fs').mkdirSync('public',{recursive:true})\" && cd ../examples && uv run python -m solenne_v12 ../web/model.glb && cd ../web && gltf-transform optimize model.glb public/solenne_v12.glb --compress meshopt --simplify false --join false --flatten false --instance false --palette false",
     "dev": "vite",
     "check": "tsc --noEmit",
     "build": "tsc --noEmit && vite build"
